@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace BackstagePass.HighwayFocus;
 
-[BepInPlugin(Guid, "Backstage Pass Highway Focus", "0.1.0")]
+[BepInPlugin(Guid, "Backstage Pass Highway Focus", "0.2.0")]
 [BepInDependency("local.backstagepass.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
 public class Plugin : BasePlugin
 {
@@ -21,6 +21,9 @@ public class Plugin : BasePlugin
     internal static ConfigEntry<string> Hotkey;
     internal static ConfigEntry<float> UiScale;
     internal static ConfigEntry<bool> ShowPreviewFrames;
+    internal static ConfigEntry<bool> NativeMenusEnabled;
+    internal static ConfigEntry<bool> ShowMenuPreview;
+    internal static ConfigEntry<string> PreviewAnchor;
 
     /// <summary>Layout settings (JSON next to the .cfg: per-player sizes, remote placement, mode).</summary>
     internal static FocusSettings Settings = new();
@@ -33,6 +36,9 @@ public class Plugin : BasePlugin
         Hotkey = Config.Bind("General", "Hotkey", "F5", "Key (UnityEngine.InputSystem.Key name) that toggles the adjustment overlay during a song.");
         UiScale = Config.Bind("UI", "Scale", 0f, "Overlay scale. 0 = automatic (screen height / 1080).");
         ShowPreviewFrames = Config.Bind("UI", "ShowPreviewFrames", true, "While the overlay is open, outline each highway's area on screen.");
+        NativeMenusEnabled = Config.Bind("Menus", "Enabled", true, "Add Highway Focus rows to the game's Settings (Gameplay tab) and to each player's Advanced settings panel.");
+        ShowMenuPreview = Config.Bind("Menus", "ShowPreview", true, "While a Highway Focus row is selected in the game's menus, show a layout preview.");
+        PreviewAnchor = Config.Bind("Menus", "PreviewPosition", "Auto", new ConfigDescription("Where the menu preview is drawn.", new AcceptableValueList<string>("Auto", "Right", "Left", "TopRight", "TopLeft", "BottomRight", "BottomLeft")));
         if (!enabled) { L.LogInfo("Disabled in config."); return; }
 
         SettingsPath = Path.Combine(Paths.ConfigPath, "backstagepass.highwayfocus.json");
@@ -41,7 +47,9 @@ public class Plugin : BasePlugin
         try
         {
             Game.CameraICalls.Init();
-            if (!Game.Patches.Apply(new Harmony(Guid))) return;
+            var harmony = new Harmony(Guid);
+            if (!Game.Patches.Apply(harmony)) return;
+            if (NativeMenusEnabled.Value) Game.NativeMenus.Apply(harmony);
             ClassInjector.RegisterTypeInIl2Cpp<UI.Overlay>();
             var go = new GameObject("BackstagePass.HighwayFocus");
             UnityEngine.Object.DontDestroyOnLoad(go);

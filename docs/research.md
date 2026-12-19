@@ -175,3 +175,45 @@ Risks:
 * The game re-parents/destroys HUD objects on despawn; a moved HUD must be returned first or it will leak.
 * Unverifiable offline: clear flags of the highway cameras, URP behaviour with several base cameras on
   different displays, the game's canvas render mode. Feasible, but a separate feature (v2+).
+
+## 10. Rows in the game's own menus (v0.2)
+
+**Where.** `RebirthClient.Menu.SettingsMenu.SettingsMenu` (RebirthClient.Scenes) has one GameObject per tab
+(`_generalSettingsTab` `+0x20`, `_audioSettingsTab`, `_graphicsSettingsTab`, ...); `ShowGeneralSettings()` etc. just
+`SetActive` them. The general tab is the one players see as the gameplay settings (not verifiable offline: tab
+titles live in scene/localization data). Its rows are `SettingField` subclasses (`EnumSettingField` +
+`CarouselField`, `ToggleSettingField` + `ToggleField`, `FloatSettingField` + `SliderField`) bound to `Setting`
+assets; `SettingFieldLocalizer.Awake` writes the setting's name into `_nameText`.
+Per player: `AdvancedSettingsPanelMenu : PanelMenu` (`_showHitWindowToggle +0x40`, `_showAccuracyStatsToggle +0x48`,
+`_inputCalibrationSlider +0x50`); `OnInitialize()` wires them to the player's `Profile` via runtime `UnityAction`s.
+
+**Hooks** (postfix/prefix only, no struct or generic parameters):
+* `SettingsMenu.Start` / `SettingsMenu.OnEnable` postfix: append the section after the tab's last visible row.
+* `AdvancedSettingsPanelMenu.OnInitialize` postfix: add "Highway size" / "Highway position" after the calibration row.
+* `TooltipText.SetTooltipKey(string)` prefix: keys starting with `backstagepass.highwayfocus.` are answered with
+  `SetTooltip(key, text)` (same body as `SetTooltipKey` minus `Localize.Key`), so the rows get descriptions.
+
+**Cloning safely.** A template row (the largest ancestor of a field holding no other navigatable) is instantiated
+under an inactive holder, so no Awake/OnEnable runs. Then: every `SettingField` is destroyed (no binding to the
+game's settings remains), every `UnityEventBase` field of every component (found through IL2CPP field metadata)
+gets `RemoveAllListeners()` and its persistent call list cleared (`m_PersistentCalls.m_Calls`, `m_CallsDirty`), the
+label is set (localizer's `_nameText`, else `LocalizeText.SetTextDirectly` + disable), and only then is the row moved
+into the list and activated. Carousels use `_disableLocalization = true` (`SetValueWithoutNotify` then shows the key
+text as is, ISIL-confirmed) and `SetValueKeysWithoutNotify`. Values are polled each frame (`RowSync`, edge-triggered
+both ways) and written only to the mod's `FocusSettings`/JSON. `HierarchicalNavGroup.SetHierarchyDirty()` makes
+keyboard/controller navigation pick the new rows up. Any exception removes all added rows and turns the
+integration off for the session.
+
+**Panel → player.** `PanelMenu.Player` = `Manager(+0x30).PlayerPanel(+0x20).Player(+0x80)` (ISIL of
+`PanelMenu.get_Player`). The game's players live in `GlobalVariables.Players` (`PlayerContainer`, 4 slots, local and
+online). The layout numbers local *highway* players 1..4 in band order. Mapping:
+* during a song: exact – the layout remembers which `Player` object owns which local slot (`LayoutApplier.KnownSlots`);
+* outside a song: estimate – rank among the occupied, local, non-vocal slots of `PlayerContainer` in slot order.
+  This equals the in-song numbering if the band order follows the player-slot order (expected, not verified offline).
+  If a player's instrument changes between menu and song (e.g. to vocals) the estimate can be off; the F5 panel
+  always shows the exact numbering.
+
+**Preview.** Menus show no highways, so while one of the rows is selected an IMGUI schematic is drawn (right side;
+`[Menus] PreviewPosition`): an example band laid out with the game's formula (`GameLayout`) and `LayoutEngine` for the
+current resolution, crop shown in red, strikeline at an *estimated* 18 % of the highway height. The Advanced panel
+shows it only outside a song; during a song the real highway moves live.

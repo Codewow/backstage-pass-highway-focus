@@ -19,6 +19,7 @@ internal sealed class RosterEntry
     public int BandIndex;          // the game's player index (or list order)
     public string Group;           // Guitar / Drums / Pad / Other
     public string Name;
+    public IntPtr PlayerPtr;       // the game's Player object (identity only)
     public NRect Game;             // the game's rect this frame
     public HighwayOutput Out;      // what we applied
 }
@@ -50,7 +51,11 @@ internal static class LayoutApplier
 
     // roster cache (slot numbering only changes when the band changes)
     static long _rosterKey = -1;
-    static readonly Dictionary<IntPtr, (int index, bool local, string group, string name)> Info = new();
+    static bool _rosterChanged;
+    static readonly Dictionary<IntPtr, (int index, bool local, string group, string name, IntPtr player)> Info = new();
+
+    /// <summary>Local players of the current/last song: player object → (local slot, instrument group). Main thread only.</summary>
+    public static readonly Dictionary<IntPtr, (int slot, string group)> KnownSlots = new();
 
     /// <summary>The band as of the last frame (main thread only). Empty outside gameplay.</summary>
     public static List<RosterEntry> Roster { get; private set; } = new();
@@ -131,11 +136,17 @@ internal static class LayoutApplier
         {
             var info = Info[controllers[i].Pointer];
             var g = FromRect(cams[i].rect);          // == the game's rect: PositionTracks just enforced it
-            roster.Add(new RosterEntry { IsLocal = info.local, BandIndex = info.index, Group = info.group, Name = info.name, Game = g });
+            roster.Add(new RosterEntry { IsLocal = info.local, BandIndex = info.index, Group = info.group, Name = info.name, Game = g, PlayerPtr = info.player });
         }
         // Local slots 1..4 in band order.
         int slot = 0;
         foreach (var r in roster.Where(r => r.IsLocal).OrderBy(r => r.BandIndex)) r.LocalSlot = Math.Min(++slot, FocusSettings.MaxLocalSlots);
+        if (_rosterChanged)
+        {
+            _rosterChanged = false;
+            KnownSlots.Clear();
+            foreach (var r in roster) if (r.IsLocal && r.PlayerPtr != IntPtr.Zero) KnownSlots[r.PlayerPtr] = (r.LocalSlot, r.Group);
+        }
         for (int i = 0; i < roster.Count; i++) inputs[i] = new HighwayInput(roster[i].Game, roster[i].IsLocal, roster[i].LocalSlot, roster[i].Group);
 
         var settings = Plugin.Settings;
@@ -250,6 +261,7 @@ internal static class LayoutApplier
         foreach (var c in controllers) key = key * 31 + c.Pointer.ToInt64();
         if (key == _rosterKey && controllers.All(c => Info.ContainsKey(c.Pointer))) return;
         _rosterKey = key;
+        _rosterChanged = true;
         Info.Clear();
 
         var indexOf = new Dictionary<IntPtr, int>();
@@ -271,16 +283,18 @@ internal static class LayoutApplier
             int idx = indexOf.TryGetValue(hc.Pointer, out var v) ? v : 100 + i;
             bool local = false;
             string name = null;
+            IntPtr playerPtr = IntPtr.Zero;
             try
             {
                 var p = hc.Player;
+                if (p != null) playerPtr = p.Pointer;
                 local = p != null && p.TryCast<LocalPlayer>() != null;
                 name = p?.Profile?.Name;
             }
             catch { }
             string group = "Other";
             try { group = GroupOf(hc.Part.Instrument); } catch { }
-            Info[hc.Pointer] = (idx, local, group, string.IsNullOrWhiteSpace(name) ? (local ? "Player" : "Online player") : name);
+            Info[hc.Pointer] = (idx, local, group, string.IsNullOrWhiteSpace(name) ? (local ? "Player" : "Online player") : name, playerPtr);
         }
         Plugin.L.LogInfo("Band: " + string.Join(", ", controllers.Select(c => Info[c.Pointer]).OrderBy(x => x.index)
             .Select(x => $"#{x.index} {(x.local ? "local" : "remote")} {x.group}")));

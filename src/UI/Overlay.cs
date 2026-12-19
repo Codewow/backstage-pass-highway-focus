@@ -36,6 +36,8 @@ public class Overlay : MonoBehaviour
         try
         {
             ModHubBridge.TryRegisterThrottled();
+            NativeMenus.Update();
+            Preview.Refresh();
             if (HotkeyPressed()) Toggle();
 
             if (_visible)
@@ -88,6 +90,9 @@ public class Overlay : MonoBehaviour
         if (_dirty) { _dirty = false; Plugin.SaveSettings(); }
     }
 
+    /// <summary>Settings were changed elsewhere (the rows in the game's menus): apply next frame, save shortly.</summary>
+    internal void NotifyChanged() => Changed();
+
     void Changed()
     {
         Plugin.Settings.Clamp();
@@ -122,6 +127,7 @@ public class Overlay : MonoBehaviour
                 Draw.Text(r, _toast, Draw.Center);
             }
             if (_visible) DrawPanel();
+            else Preview.OnGUI(vw, Screen.height / _scale);
             GUI.matrix = oldMatrix;
         }
         catch (Exception e) { Plugin.L.LogError("Overlay.OnGUI: " + e); _visible = false; }

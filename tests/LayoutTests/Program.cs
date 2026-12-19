@@ -260,5 +260,146 @@ foreach (var (sw, sh) in screens)
     Check(Near(g4[3].X, 0.75f) && Near(g4[3].W, 0.25f) && Near(g4[3].H, 480f / (1080f * 0.835f)), "game 4 players: quarter columns");
 }
 
+// ---------- 11. GameLayout (model) matches the decoded game formula
+foreach (var (sw, sh) in screens)
+    for (int n = 1; n <= 7; n++)
+        Check(GameLayout.Rects(n, sw, sh).SequenceEqual(GameRects(n, sw, sh)), $"GameLayout.Rects == game formula ({sw}x{sh}, n={n})");
+Check(GameLayout.Rects(0, 1920, 1080).Length == 0, "GameLayout: no highways");
+
+// ---------- 12. Menu value <-> index mapping
+{
+    var remote = MenuValues.Percents(MenuValues.RemoteMin, MenuValues.RemoteMax, MenuValues.RemoteStep);
+    Check(remote.Length == 13 && remote[0] == 40 && remote[^1] == 100, "remote sizes 40..100 step 5");
+    var local = MenuValues.Percents(MenuValues.LocalMin, MenuValues.LocalMax, MenuValues.LocalStep);
+    Check(local.Length == 31 && local[0] == 50 && local[^1] == 200, "local sizes 50..200 step 5");
+    Check(MenuValues.Percents(MenuValues.PosMin, MenuValues.PosMax, MenuValues.PosStep).Length == 21, "positions -50..50 step 5");
+    bool roundTrip = true;
+    for (int i = 0; i < remote.Length; i++)
+        roundTrip &= MenuValues.IndexOf(MenuValues.FractionAt(i, 40, 100, 5), 40, 100, 5) == i;
+    for (int i = 0; i < local.Length; i++)
+        roundTrip &= MenuValues.IndexOf(MenuValues.FractionAt(i, 50, 200, 5), 50, 200, 5) == i;
+    Check(roundTrip, "index -> fraction -> index round trip");
+    Check(MenuValues.IndexOf(1f, 40, 100, 5) == 12 && MenuValues.IndexOf(0.6f, 40, 100, 5) == 4, "remote 100% = last, 60% = index 4");
+    Check(MenuValues.IndexOf(1.25f, 50, 200, 5) == 15, "local 125% = index 15");
+    Check(MenuValues.IndexOf(0.62f, 40, 100, 5) == 4 && MenuValues.IndexOf(0.63f, 40, 100, 5) == 5, "off-grid value -> nearest step");
+    Check(MenuValues.IndexOf(0.1f, 40, 100, 5) == 0 && MenuValues.IndexOf(9f, 40, 100, 5) == 12 && MenuValues.IndexOf(float.NaN, 50, 200, 5) == 10, "out of range clamped, NaN -> 100%");
+    Check(MenuValues.FractionAt(-3, 40, 100, 5) == 0.4f && MenuValues.FractionAt(99, 40, 100, 5) == 1f, "FractionAt clamps");
+    Check(MenuValues.SnapPercent(123.4, 50, 200, 5) == 125 && MenuValues.SnapPercent(-7, -50, 50, 5) == -5 && MenuValues.SnapPercent(999, 50, 200, 5) == 200 && MenuValues.SnapPercent(double.NaN, 50, 200, 5) == 50, "slider values snapped");
+    Check(MenuValues.PercentOf(1.3f, 50, 200, 5) == 130, "PercentOf");
+    Check(MenuValues.SnapPercent(0.1f * 100.0, -50, 50, 5) == 10 && MenuValues.SnapPercent(-0.5f * 100.0, -50, 50, 5) == -50, "offset -> position percent");
+    Check(MenuValues.PositionLabel(0) == "Centre" && MenuValues.PositionLabel(-20) == "Left 20%" && MenuValues.PositionLabel(15) == "Right 15%", "position labels");
+    Check(MenuValues.Labels(40, 100, 5, MenuValues.PercentLabel)[4] == "60%", "percent labels");
+
+    // Every remote-size index written to settings reads back as the same index (what the carousel shows).
+    bool rt = true;
+    for (int i = 0; i < remote.Length; i++)
+    {
+        var s = new FocusSettings { RemoteScale = MenuValues.FractionAt(i, 40, 100, 5) };
+        s.Clamp();
+        rt &= MenuValues.IndexOf(s.RemoteScale, 40, 100, 5) == i;
+    }
+    Check(rt, "remote size survives clamp + read back");
+    bool lt = true;
+    for (int p = 50; p <= 200; p += 5)
+    {
+        var s = new FocusSettings();
+        s.Edit(1, null).Scale = p / 100f;
+        s.Clamp();
+        var back = FocusSettings.FromJson(s.ToJson());
+        lt &= MenuValues.PercentOf(back.Get(1, null).Scale, 50, 200, 5) == p;
+    }
+    Check(lt, "local size survives clamp + JSON + read back");
+}
+
+// ---------- 13. Layout choice row
+{
+    var s = new FocusSettings();
+    Check(MenuValues.CurrentLayout(s) == LayoutChoice.GameDefault, "fresh settings: Game default");
+    MenuValues.ApplyLayout(s, LayoutChoice.Custom, new[] { (1, (string)null) }, 1.25f);
+    Check(s.Mode == LayoutMode.Custom && MenuValues.CurrentLayout(s) == LayoutChoice.Custom, "Custom");
+    MenuValues.ApplyLayout(s, LayoutChoice.Focus, new[] { (1, (string)null), (2, (string)null) }, 1.25f);
+    Check(MenuValues.CurrentLayout(s) == LayoutChoice.Focus && s.RemotePlacement == RemotePlacement.Sides && Near(s.RemoteScale, 0.6f), "Focus preset applied and recognised");
+    Check(Near(s.Get(1, null).Scale, 1.25f) && Near(s.Get(2, null).Scale, 1.25f), "Focus: listed local players enlarged");
+    s.RemoteScale = 0.8f;
+    Check(MenuValues.CurrentLayout(s) == LayoutChoice.Custom, "changing online size after Focus shows Custom");
+    MenuValues.ApplyLayout(s, LayoutChoice.GameDefault, null, 1f);
+    Check(s.Mode == LayoutMode.Default && Near(s.Get(1, null).Scale, 1.25f), "Game default keeps custom values for later");
+}
+
+// ---------- 14. RowSync: edge-triggered two-way sync
+{
+    int model = 3, applied = -1;
+    var sync = new RowSync(() => model, v => { applied = v; model = v; });
+    Check(sync.Step(0) == 3, "first step pushes the model to the widget");
+    Check(sync.Step(3) == null, "no change -> nothing");
+    Check(sync.Step(5) == null && applied == 5 && model == 5, "widget change -> applied to settings");
+    model = 7;   // changed elsewhere (F5 panel)
+    Check(sync.Step(5) == 7, "settings change -> widget updated");
+    Check(sync.Step(7) == null, "settled");
+
+    // Apply that derives a different value (Custom chosen while settings still look like Focus) must not bounce back.
+    int m2 = 2;
+    var sticky = new RowSync(() => m2, v => { /* Custom keeps focus-like values: derive stays 2 */ });
+    sticky.Step(2);
+    Check(sticky.Step(1) == null, "widget change accepted even if derive differs");
+    Check(sticky.Step(1) == null, "and the widget is not forced back");
+    m2 = 0;
+    Check(sticky.Step(1) == 0, "a later real settings change still syncs");
+}
+
+// ---------- 15. Panel -> local slot mapping
+{
+    SlotMapping.SlotInfo L(bool hw = true) => new(true, true, hw);
+    SlotMapping.SlotInfo N() => new(true, false, true);
+    SlotMapping.SlotInfo E() => new(false, false, false);
+    var a = new[] { L(), L(), E(), E() };
+    Check(SlotMapping.LocalSlotFor(0, a) == 1 && SlotMapping.LocalSlotFor(1, a) == 2, "two locals -> P1, P2");
+    var b = new[] { L(false), L(), N(), L() };   // vocalist in slot 0, online player in slot 2
+    Check(SlotMapping.LocalSlotFor(0, b) == 0, "vocals: no highway slot");
+    Check(SlotMapping.LocalSlotFor(1, b) == 1 && SlotMapping.LocalSlotFor(3, b) == 2, "vocals and online players skipped");
+    Check(SlotMapping.LocalSlotFor(2, b) == 0, "online player: no local slot");
+    Check(SlotMapping.LocalSlotFor(-1, b) == 0 && SlotMapping.LocalSlotFor(4, b) == 0 && SlotMapping.LocalSlotFor(0, null) == 0, "bad index");
+    Check(SlotMapping.LocalSlotFor(2, new[] { E(), E(), L(), E() }) == 1, "gaps before the player");
+}
+
+// ---------- 16. Preview = LayoutEngine on the game's rects
+foreach (var (sw, sh) in screens)
+    foreach (var placement in new[] { RemotePlacement.InPlace, RemotePlacement.Sides, RemotePlacement.BottomStrip })
+        foreach (var (nl, no) in PreviewModel.BandChoices)
+        {
+            var s = new FocusSettings { Mode = LayoutMode.Custom, RemotePlacement = placement, RemoteScale = 0.6f };
+            s.Edit(1, "Guitar").Scale = 1.5f;
+            s.Edit(2, "Drums").OffsetX = 0.2f;
+            var groups = new[] { "Guitar", "Drums", "Pad", "Guitar" };
+            var boxes = PreviewModel.Build(nl, no, groups, sw, sh, s, true, 1);
+            var g = GameRects(nl + no, sw, sh);
+            var inputs = g.Select((r, i) => new HighwayInput(r, i < nl, i < nl ? i + 1 : 0, i < nl ? groups[i] : null)).ToList();
+            var outs = LayoutEngine.Compute(inputs, s, true);
+            string tag = $"({sw}x{sh}, {placement}, {nl}+{no})";
+            Check(boxes.Count == nl + no, "preview: one box per highway " + tag);
+            Check(boxes.Select((bx, i) => bx.Desired == outs[i].Desired && bx.Viewport == outs[i].Viewport && bx.Cropped == outs[i].Cropped && bx.Game == g[i]).All(x => x),
+                "preview rects == LayoutEngine " + tag);
+            Check(boxes.Count(bx => bx.Highlight) == 1 && boxes[0].Highlight && boxes[0].Label == "P1 Guitar", "preview: P1 highlighted and labelled " + tag);
+            Check(boxes.Skip(nl).All(bx => !bx.IsLocal && bx.Label == "Online"), "preview: online boxes " + tag);
+            var bnd = PreviewModel.Bounds(boxes);
+            Check(bnd.X <= 0 && bnd.Y <= 0 && bnd.XMax >= 1 && bnd.YMax >= 1 && boxes.All(bx => bx.Desired.X >= bnd.X - 1e-6f && bx.Desired.XMax <= bnd.XMax + 1e-6f && bx.Desired.YMax <= bnd.YMax + 1e-6f),
+                "preview bounds contain screen and every highway " + tag);
+            Check(boxes.All(bx => bx.StrikeY > bx.Desired.Y && bx.StrikeY < bx.Desired.YMax), "strikeline inside highway " + tag);
+        }
+{
+    var d = PreviewModel.Build(2, 1, null, 1920, 1080, new FocusSettings(), true);
+    var g = GameRects(3, 1920, 1080);
+    Check(d.Select((bx, i) => bx.Viewport == g[i] && !bx.Cropped).All(x => x), "preview in Game default = the game's rects");
+    var big = new FocusSettings { Mode = LayoutMode.Custom };
+    big.Edit(1, null).Scale = 2f;
+    var c = PreviewModel.Build(1, 0, null, 1920, 1080, big, true);
+    Check(c[0].Cropped && PreviewModel.Bounds(c).W > 1.5f, "preview: 200% single highway is shown cropped, bounds include the overflow");
+    var nc = PreviewModel.Build(1, 0, null, 1920, 1080, big, false);
+    Check(!nc[0].Cropped, "preview without crop support: highway limited to the screen");
+    Check(PreviewModel.BandChoices.Length == 16 && PreviewModel.BandIndex(2, 3) == 7 && PreviewModel.BandChoices[7] == (2, 3), "band choices / index");
+    Check(PreviewModel.BandIndex(9, -1) == PreviewModel.BandIndex(4, 0), "band index clamps");
+    Check(PreviewModel.BandLabel(1, 0) == "1 local player" && PreviewModel.BandLabel(2, 3) == "2 local players + 3 online", "band labels");
+}
+
 Console.WriteLine($"{checks - failures}/{checks} checks passed");
 return failures == 0 ? 0 : 1;
