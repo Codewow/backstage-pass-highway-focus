@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "id": "backstagepass.highwayfocus",
+  "name": "Backstage Pass Highway Focus",
+  "version": "0.1.0",
+  "author": "Codewow",
+  "description": "Resize and move note highways on your own screen (F5): make your own highway bigger, shrink online band members' highways. Visual only.",
+  "website": "https://github.com/Codewow/backstage-pass-highway-focus",
+  "updates": {
+    "github": "Codewow/backstage-pass-highway-focus"
+  },
+  "dependencies": {},
+  "incompatible": [],
+  "plugins": [
+    "plugins/BackstagePass.HighwayFocus.dll"
+  ]
+}
