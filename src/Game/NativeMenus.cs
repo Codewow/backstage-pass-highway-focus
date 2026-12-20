@@ -9,7 +9,6 @@ using RebirthClient.Common.Menu.Settings;
 using UnityEngine;
 using AdvancedSettingsPanelMenu = RebirthClient.Common.Menu.PlayerPanels.AdvancedSettingsPanelMenu;
 using SettingsMenuT = RebirthClient.Menu.SettingsMenu.SettingsMenu;
-using TooltipText = RebirthClient.Common.Menu.TooltipText;
 
 namespace BackstagePass.HighwayFocus.Game;
 
@@ -36,7 +35,6 @@ internal static class NativeMenus
     const string PanelRowPrefix = "BackstagePass.HighwayFocus.PanelRow";
 
     static readonly List<Row> Rows = new();
-    static readonly Dictionary<string, string> Descriptions = new();
 
     /// <summary>Example band of the preview (not saved).</summary>
     public static int PreviewLocal = 1, PreviewOnline = 3;
@@ -96,7 +94,7 @@ internal static class NativeMenus
             Patch(h, AccessTools.Method(sm, "Start"), postfix: nameof(SettingsMenuPostfix));
             Patch(h, AccessTools.Method(sm, "OnEnable"), postfix: nameof(SettingsMenuPostfix));
             Patch(h, AccessTools.Method(typeof(AdvancedSettingsPanelMenu), "OnInitialize"), postfix: nameof(AdvancedPanelPostfix));
-            Patch(h, AccessTools.Method(typeof(TooltipText), nameof(TooltipText.SetTooltipKey), new[] { typeof(string) }), prefix: nameof(SetTooltipKeyPrefix));
+            NativeUi.InstallTooltipHook(h);
             Plugin.L.LogInfo("Native menu hooks installed (Settings > Gameplay, player Advanced settings)");
         }
         catch (Exception e) { Fail("installing the menu hooks", e); }
@@ -136,19 +134,6 @@ internal static class NativeMenus
         if (Failed || __instance == null) return;
         try { InjectPanel(__instance.Cast<AdvancedSettingsPanelMenu>()); }
         catch (Exception e) { Fail("adding rows to the Advanced settings panel", e); }
-    }
-
-    static bool SetTooltipKeyPrefix(Il2CppObjectBase __instance, string __0)
-    {
-        var localizationKey = __0;
-        if (Failed || __instance == null || localizationKey == null || !localizationKey.StartsWith(NativeUi.KeyPrefix, StringComparison.Ordinal)) return true;
-        try
-        {
-            Descriptions.TryGetValue(localizationKey, out var text);
-            __instance.Cast<TooltipText>().SetTooltip(localizationKey, text ?? "Highway Focus (mod)");
-            return false;
-        }
-        catch (Exception e) { Fail("showing a description", e); return true; }
     }
 
     // ------------------------------------------------------------------ settings tab
@@ -369,7 +354,7 @@ internal static class NativeMenus
     static void SetDescription(GameObject go, string id, string desc)
     {
         var key = NativeUi.KeyPrefix + id;
-        Descriptions[key] = desc;
+        NativeUi.Descriptions[key] = desc;
         NativeUi.SetTooltipKey(go, key);
     }
 

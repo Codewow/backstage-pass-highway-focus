@@ -102,6 +102,13 @@ public sealed class FocusSettings
         return v;
     }
 
+    /// <summary>Puts one local player's view back to the game's size and position (HUD attached); other players untouched.</summary>
+    public void ResetPlayer(int slot, string group)
+    {
+        var v = Edit(slot, group);
+        v.Scale = 1f; v.OffsetX = 0f; v.OffsetY = 0f; v.KeepHudAttached = true;
+    }
+
     public void Clamp()
     {
         Local ??= new Dictionary<string, PlayerView>();

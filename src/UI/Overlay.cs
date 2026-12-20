@@ -37,6 +37,7 @@ public class Overlay : MonoBehaviour
         {
             ModHubBridge.TryRegisterThrottled();
             NativeMenus.Update();
+            PauseMenu.Update();
             Preview.Refresh();
             if (HotkeyPressed()) Toggle();
 
@@ -52,6 +53,12 @@ public class Overlay : MonoBehaviour
             if (_dirty && Time.unscaledTime >= _saveAt) { _dirty = false; Plugin.SaveSettings(); }
         }
         catch (Exception e) { Plugin.L.LogError("Overlay.Update: " + e); }
+    }
+
+    void LateUpdate()
+    {
+        try { PauseMenu.LateUpdate(); }
+        catch (Exception e) { Plugin.L.LogError("Overlay.LateUpdate: " + e); }
     }
 
     bool HotkeyPressed()

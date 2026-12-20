@@ -217,3 +217,57 @@ online). The layout numbers local *highway* players 1..4 in band order. Mapping:
 `[Menus] PreviewPosition`): an example band laid out with the game's formula (`GameLayout`) and `LayoutEngine` for the
 current resolution, crop shown in red, strikeline at an *estimated* 18 % of the highway height. The Advanced panel
 shows it only outside a song; during a song the real highway moves live.
+
+## 11. "Highway" in the pause menu (v0.3)
+
+**How the game builds player panels.** `PanelMenuManager` (one per player panel) keeps a stack of `MenuInfo`.
+`PushMenu(...)` saves the current panel's `SelectedElement`, pushes, and `RefreshMenu()` → `MakeMenu(info)` runs
+synchronously: the current panel object is destroyed and the new one is instantiated under `_menuContent (+0x38)`.
+* prefab path (`PushMenu(PanelMenu prefab, Action<PanelMenu> onInitialize)`): `Instantiate(prefab)`, then
+  `onInitialize(panel)`, then `PanelMenu.Initialize(manager, savedSelection)`;
+* custom path (`PushMenu(string nameKey, bool allowPoppingWithBack, bool hideNavBar, IReadOnlyList<CustomPanelMenuEntry>)`,
+  used by the game itself with a `List<CustomPanelMenuEntry>`): `Instantiate(_customPanelMenuPrefab +0xB8)`, sets
+  `MenuLocalizationKey`/`AllowPoppingWithBack`/`HideNavigationBar` on the instance, `Initialize`, then for each entry
+  `Instantiate(_optionPrefab +0xC0, panel.transform)` + `PanelOptionConfigurator.Initialize(entry)`.
+* header: `_headerText (+0x70)` = `Localize.KeyTemplate(panel.MenuLocalizationKey, ("profile", player name))`, header
+  object shown only if the text is not empty.
+* Back: `HandleMenuAction` pops when the navigation didn't consume the input and `_currentMenu.AllowPoppingWithBack`.
+  Popping rebuilds the previous panel from its `MenuInfo` (a new instance; `OnInitialize` runs again) and restores the
+  saved selection.
+
+`PanelMenu.Initialize`: sets `Manager`, `NavGroup = GetComponent<NavGroup>()`, calls `OnInitialize()`, selects element 0,
+`OnRefresh()`, then `NavGroup.SelectElement(savedSelection)`. A postfix on a panel's `OnInitialize` therefore runs
+before the saved selection is restored.
+
+`PanelOptionConfigurator.Initialize(text, showArrow, onSubmit, onSelected)`: disables `_localizeText (+0x28)`, sets
+`_text (+0x30)` directly (the text is used as is), `_arrow (+0x38).SetActive(showArrow)`,
+`_buttonNavigatable.AddOnSubmitListener(onSubmit)`.
+
+**Pause panel.** `PausePanelMenu.OnInitialize` only calls the base and finds the `GameplayManager` (`+0x48`); its
+options are authored in the prefab (`ButtonNavigatable._onSubmit` persistent calls to `RestartSong`,
+`ExitToMusicLibrary`, `QuitTour`, ...). Its own sub-panel (confirmation) is pushed with `PanelMenu.PushMenu(prefab, onInit)`
+from a button callback, so pushing from a pause option is the game's own pattern.
+
+**What the mod does.**
+* postfix `PausePanelMenu.OnInitialize`: if the panel's `Player` owns a local highway in this song
+  (`LayoutApplier.KnownSlots`, exact), copy one of the pause options (the one with a `PanelOptionConfigurator`, else
+  the manager's `_optionPrefab`) under the inactive clone holder, empty all its UnityEvents, `Initialize("Highway",
+  showArrow: true, onSubmit)` and insert it: after the last page-opening option (`PushMenu`/`PushHudPage`) that comes
+  before the first leaving option (`ExitToMusicLibrary`, `QuitTour`, `LeaveParty`, practice/quickplay switch), else
+  right before the first leaving option, else after Restart, else last (`PauseMenuModel.InsertIndex`, from the
+  options' persistent method names, so it is language independent). Vocals and online players get no option.
+* on submit: `manager.PushMenu(pauseHeaderKey, allowPoppingWithBack: true, hideNavBar: false, empty List)`; into the
+  new panel (`_currentMenu`) go slider rows copied from a player panel's slider (`AdvancedSettingsPanelMenu
+  ._inputCalibrationSlider`, found with `Resources.FindObjectsOfTypeAll`; else any `SliderField` inside a `PanelMenu`),
+  stripped like the settings rows (§10), and a "Reset this player" option from `_optionPrefab`. The header text is
+  replaced with "Highway". Choice rows (Layout, Online placement) are sliders over the choice index; every row's
+  value text is written by the mod after the game's update (`LateUpdate`).
+* the rows only write `FocusSettings` (saved ~1 s later) through `RowSync`, like the other menu rows.
+
+**Layout while paused.** `GameplayManager.Update` calls `ValidatePlayerState()` then `PositionTracks()` every frame,
+gated only by a non-null field (`+0x228`) and a non-empty list (`+0x1B0`), not by `Paused`; `Update` runs while
+paused (time scale doesn't stop it), so changes show live behind the pause menu. As a guard, if the layout hook has
+not run for 0.25 s when a value changes, the mod calls `PositionTracks()` once (render-only, §3).
+
+**Online.** Nothing here touches the session: pushing/popping a player panel is local UI; the pause menu itself
+decides whether the song pauses.

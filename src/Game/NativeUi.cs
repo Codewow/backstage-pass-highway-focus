@@ -9,6 +9,7 @@ using RebirthClient.Common.Menu.Settings;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
+using TooltipText = RebirthClient.Common.Menu.TooltipText;
 
 namespace BackstagePass.HighwayFocus.Game;
 
@@ -21,6 +22,43 @@ internal static class NativeUi
     public const string KeyPrefix = "backstagepass.highwayfocus.";
 
     static GameObject _holder;
+
+    // ------------------------------------------------------------------ descriptions (tooltips)
+
+    /// <summary>Description texts of our rows, by key (keys start with <see cref="KeyPrefix"/>).</summary>
+    public static readonly Dictionary<string, string> Descriptions = new();
+    static bool _tooltipHook, _tooltipFailed;
+
+    /// <summary>
+    /// Prefix on TooltipText.SetTooltipKey(string): keys starting with <see cref="KeyPrefix"/> are answered with our own
+    /// text (same as the game's method minus the localization lookup). Installed once, shared by all menu integrations.
+    /// </summary>
+    public static void InstallTooltipHook(HarmonyLib.Harmony h)
+    {
+        if (_tooltipHook) return;
+        var m = HarmonyLib.AccessTools.Method(typeof(TooltipText), nameof(TooltipText.SetTooltipKey), new[] { typeof(string) })
+            ?? throw new MissingMethodException("TooltipText.SetTooltipKey not found");
+        h.Patch(m, prefix: new HarmonyLib.HarmonyMethod(typeof(NativeUi), nameof(SetTooltipKeyPrefix)));
+        _tooltipHook = true;
+    }
+
+    static bool SetTooltipKeyPrefix(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase __instance, string __0)
+    {
+        var key = __0;
+        if (_tooltipFailed || __instance == null || key == null || !key.StartsWith(KeyPrefix, StringComparison.Ordinal)) return true;
+        try
+        {
+            Descriptions.TryGetValue(key, out var text);
+            __instance.Cast<TooltipText>().SetTooltip(key, text ?? "Highway Focus (mod)");
+            return false;
+        }
+        catch (Exception e)
+        {
+            _tooltipFailed = true;
+            Plugin.L.LogError("Highway Focus descriptions disabled (showing one failed): " + e);
+            return true;
+        }
+    }
 
     /// <summary>An inactive, never-shown parent for fresh clones.</summary>
     static Transform Holder

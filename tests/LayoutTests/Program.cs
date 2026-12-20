@@ -429,5 +429,65 @@ foreach (var (sw, sh) in screens)
     Check(lw2 <= 500, "narrow space: preview shrinks to fit");
 }
 
+
+// ---- pause menu: where "Highway" goes, the panel's rows and values
+{
+    IReadOnlyList<IReadOnlyList<string>> M(params string[] opts) =>
+        opts.Select(o => (IReadOnlyList<string>)(o == "" ? new string[0] : o.Split('+'))).ToList();
+    Check(PauseMenuModel.InsertIndex(M("", "RestartSong", "ExitToMusicLibrary")) == 2, "pause: before Exit");
+    Check(PauseMenuModel.InsertIndex(M("", "RestartSong", "PushHudPage", "ExitToMusicLibrary", "QuitTour")) == 3, "pause: after a page option, before Exit");
+    Check(PauseMenuModel.InsertIndex(M("", "RestartSong", "SwitchToPractice", "PushMenu", "ExitToMusicLibrary")) == 2, "pause: page options after the first leaving option are ignored");
+    Check(PauseMenuModel.InsertIndex(M("", "RestartSong", "", "")) == 2, "pause: no exit -> after Restart");
+    Check(PauseMenuModel.InsertIndex(M("", "", "")) == 3, "pause: nothing known -> at the end");
+    Check(PauseMenuModel.InsertIndex(M("ExitToMusicLibrary")) == 0, "pause: only Exit -> first");
+    Check(PauseMenuModel.InsertIndex(M()) == 0 && PauseMenuModel.InsertIndex(null) == 0, "pause: no options");
+    Check(PauseMenuModel.InsertIndex(M("", "SetActive+RestartSong", "LeaveParty")) == 2, "pause: several calls per option");
+
+    Check(PauseMenuModel.Rows(false).SequenceEqual(new[] { PauseRow.Size, PauseRow.LeftRight, PauseRow.UpDown, PauseRow.Layout }), "pause rows offline");
+    Check(PauseMenuModel.Rows(true).Count == 6 && PauseMenuModel.Rows(true).Contains(PauseRow.OnlineSize) && PauseMenuModel.Rows(true).Contains(PauseRow.OnlinePlacement), "pause rows online");
+    Check(PauseMenuModel.Range(PauseRow.Size) == (50, 200, 5) && PauseMenuModel.Range(PauseRow.LeftRight) == (-50, 50, 5), "pause ranges size/position");
+    Check(PauseMenuModel.Range(PauseRow.UpDown) == (0, (int)Math.Round(FocusSettings.MaxOffsetY * 100), 5), "pause up/down uses the settings' Y range");
+    foreach (PauseRow r in Enum.GetValues(typeof(PauseRow)))
+    {
+        var (min, max, step) = PauseMenuModel.Range(r);
+        Check(min < max && (max - min) % step == 0, $"pause range grid {r}");
+        Check(PauseMenuModel.ValueTexts(r).Length == MenuValues.Count(min, max, step) && PauseMenuModel.ValueTexts(r).All(t => !string.IsNullOrEmpty(t)), $"pause texts {r}");
+        Check(!string.IsNullOrEmpty(PauseMenuModel.Label(r)), $"pause label {r}");
+        // every value round-trips through the settings (per-player rows on P2 Drums)
+        for (int v = min; v <= max; v += step)
+        {
+            var st = new FocusSettings();
+            PauseMenuModel.Write(r, v, st, 2, "Drums", new[] { (1, "Guitar"), (2, "Drums") }, 1.2f);
+            int back = PauseMenuModel.Read(r, st, 2, "Drums");
+            Check(back == v, $"pause round trip {r} {v} (got {back})");
+        }
+    }
+    Check(PauseMenuModel.ValueText(PauseRow.Size, 120) == "120%" && PauseMenuModel.ValueText(PauseRow.LeftRight, -10) == "Left 10%" && PauseMenuModel.ValueText(PauseRow.LeftRight, 0) == "Centre", "pause value texts");
+    Check(PauseMenuModel.ValueText(PauseRow.Layout, 2) == "Focus" && PauseMenuModel.ValueText(PauseRow.OnlinePlacement, 1) == "Move to sides", "pause choice texts");
+
+    var s2 = new FocusSettings();
+    PauseMenuModel.Write(PauseRow.Size, 150, s2, 1, null);
+    Check(s2.Mode == LayoutMode.Custom && Near(s2.Get(1, null).Scale, 1.5f) && s2.Get(2, null).Scale == 1f, "pause size: own player only, switches to Custom");
+    PauseMenuModel.Write(PauseRow.Size, 137, s2, 1, null);
+    Check(Near(s2.Get(1, null).Scale, 1.35f), "pause size snaps to 5 %");
+    PauseMenuModel.Write(PauseRow.UpDown, 999, s2, 1, null);
+    Check(Near(s2.Get(1, null).OffsetY, FocusSettings.MaxOffsetY), "pause up/down clamped");
+    PauseMenuModel.Write(PauseRow.Layout, (int)LayoutChoice.GameDefault, s2, 1, null);
+    Check(s2.Mode == LayoutMode.Default && Near(s2.Get(1, null).Scale, 1.35f), "pause layout Game default keeps the player's values");
+    PauseMenuModel.Write(PauseRow.Layout, (int)LayoutChoice.Focus, s2, 1, null, new[] { (1, (string)null), (2, (string)null) }, 1.2f);
+    Check(MenuValues.CurrentLayout(s2) == LayoutChoice.Focus && Near(s2.Get(2, null).Scale, 1.2f) && Near(s2.Get(1, null).Scale, 1.35f) && s2.Get(1, null).OffsetY == 0, "pause layout Focus applies the preset to the band's local players");
+    PauseMenuModel.Write(PauseRow.OnlineSize, 70, s2, 1, null);
+    Check(Near(s2.RemoteScale, 0.7f) && s2.Mode == LayoutMode.Custom && MenuValues.CurrentLayout(s2) == LayoutChoice.Custom, "pause online size");
+
+    var s3 = new FocusSettings { PerInstrument = true };
+    PauseMenuModel.Write(PauseRow.LeftRight, 20, s3, 1, "Drums");
+    PauseMenuModel.Write(PauseRow.Size, 80, s3, 2, "Guitar");
+    s3.ResetPlayer(1, "Drums");
+    var r1 = s3.Get(1, "Drums");
+    Check(r1.IsNeutral && r1.KeepHudAttached && Near(s3.Get(2, "Guitar").Scale, 0.8f), "reset this player: only that player");
+    var json = FocusSettings.FromJson(s3.ToJson());
+    Check(Near(json.Get(2, "Guitar").Scale, 0.8f) && json.Get(1, "Drums").IsNeutral, "reset survives save/load");
+}
+
 Console.WriteLine($"{checks - failures}/{checks} checks passed");
 return failures == 0 ? 0 : 1;
