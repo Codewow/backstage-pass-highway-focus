@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using BackstagePass.HighwayFocus.Model;
 using BepInEx;
@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace BackstagePass.HighwayFocus;
 
-[BepInPlugin(Guid, "Backstage Pass Highway Focus", "0.2.0")]
+[BepInPlugin(Guid, "Backstage Pass Highway Focus", "0.2.1")]
 [BepInDependency("local.backstagepass.modmanager", BepInDependency.DependencyFlags.SoftDependency)]
 public class Plugin : BasePlugin
 {

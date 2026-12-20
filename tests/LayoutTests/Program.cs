@@ -401,5 +401,25 @@ foreach (var (sw, sh) in screens)
     Check(PreviewModel.BandLabel(1, 0) == "1 local player" && PreviewModel.BandLabel(2, 3) == "2 local players + 3 online", "band labels");
 }
 
+// ---- preview placement never overlaps the menu
+{
+    bool Overlaps(float ax, float ay, float aw, float ah, float bx, float by, float bw, float bh) =>
+        ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+    foreach (var (vw, vh) in new[] { (1920f, 1080f), (2560f, 1080f), (1280f, 720f) })
+    foreach (var (mx, mw) in new[] { (0.30f, 0.40f), (0.05f, 0.55f), (0.40f, 0.55f), (0.10f, 0.80f) })
+    {
+        float x0 = vw * mx, w0 = vw * mw, y0 = vh * 0.1f, h0 = vh * 0.8f;
+        if (PreviewPlacement.Place(vw, vh, x0, y0, w0, h0, out var x, out var y, out var w, out var h))
+        {
+            Check(!Overlaps(x, y, w, h, x0, y0, w0, h0), $"preview beside menu {vw}x{vh} menu {mx}/{mw}");
+            Check(x >= 0 && y >= 0 && x + w <= vw + 0.01f && y + h <= vh + 0.01f, $"preview on screen {vw}x{vh} {mx}/{mw}");
+            Check(Math.Abs(w / h - PreviewPlacement.BaseW / PreviewPlacement.BaseH) < 1e-3, "preview keeps its aspect");
+        }
+    }
+    Check(!PreviewPlacement.Place(1280, 720, 0, 0, 1280, 720, out _, out _, out _, out _), "no room: fall back");
+    PreviewPlacement.Place(1920, 1080, 200, 100, 700, 880, out var px, out _, out _, out _);
+    Check(px > 900, "picks the wide free side (right)");
+}
+
 Console.WriteLine($"{checks - failures}/{checks} checks passed");
 return failures == 0 ? 0 : 1;

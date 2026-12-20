@@ -41,6 +41,9 @@ internal static class NativeMenus
     /// <summary>Example band of the preview (not saved).</summary>
     public static int PreviewLocal = 1, PreviewOnline = 3;
     static bool _previewBandSet;
+    /// <summary>Empty space reserved in the settings list, below our rows; the preview is drawn into it.</summary>
+    static GameObject _previewArea;
+    const string PreviewAreaName = "BackstagePass.HighwayFocus.PreviewArea";
 
     // ------------------------------------------------------------------ rows
 
@@ -202,8 +205,73 @@ internal static class NativeMenus
             () => { EnsurePreviewBand(); return PreviewModel.BandIndex(PreviewLocal, PreviewOnline); },
             i => { var b = PreviewModel.BandChoices[Math.Max(0, Math.Min(PreviewModel.BandChoices.Length - 1, i))]; PreviewLocal = b.local; PreviewOnline = b.online; _previewBandSet = true; });
 
+        AddPreviewArea(container, at, lastRow);
+
         NativeUi.RefreshNav(container.gameObject);
         Plugin.L.LogInfo($"Settings: added Highway Focus rows (template '{carousel.name}', list '{container.name}', layout now {s.Mode})");
+    }
+
+    /// <summary>A plain, non-navigable spacer in the list (about five rows tall) for the preview to be drawn into.</summary>
+    static void AddPreviewArea(Transform container, int at, Transform rowForHeight)
+    {
+        try
+        {
+            if (!Plugin.ShowMenuPreview.Value) return;
+            var go = new GameObject(PreviewAreaName);
+            go.layer = container.gameObject.layer;
+            var rt = go.AddComponent<RectTransform>();
+            rt.SetParent(container, false);
+            float rowH = 60f;
+            try { var r = rowForHeight.TryCast<RectTransform>(); if (r != null && r.rect.height > 10) rowH = r.rect.height; } catch { }
+            var le = go.AddComponent<UnityEngine.UI.LayoutElement>();
+            le.minHeight = le.preferredHeight = rowH * 5.2f;
+            le.flexibleWidth = 1;
+            go.transform.SetSiblingIndex(at);
+            Extra.Add(go);
+            _previewArea = go;
+        }
+        catch (Exception e) { Plugin.L.LogWarning("Preview area not added (preview will float): " + e.Message); _previewArea = null; }
+    }
+
+    /// <summary>Screen rect (pixels, top-left origin) of a RectTransform.</summary>
+    static Rect ScreenRect(RectTransform rt, Camera cam)
+    {
+        var corners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
+        rt.GetWorldCorners(corners);
+        float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+        for (int i = 0; i < 4; i++)
+        {
+            Vector2 p = RectTransformUtility.WorldToScreenPoint(cam, corners[i]);
+            x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x); y0 = Mathf.Min(y0, p.y); y1 = Mathf.Max(y1, p.y);
+        }
+        float sh = Screen.height;
+        return Rect.MinMaxRect(x0, sh - y1, x1, sh - y0);
+    }
+
+    static Camera CanvasCamera(GameObject go)
+    {
+        var canvas = go.GetComponentInParent<Canvas>();
+        var root = canvas != null ? canvas.rootCanvas : null;
+        return root != null && root.renderMode != RenderMode.ScreenSpaceOverlay ? root.worldCamera : null;
+    }
+
+    /// <summary>The preview area's full rect and the part of it visible inside the scrolling list, or false if not on screen.</summary>
+    static bool PreviewAreaRects(out Rect full, out Rect visible)
+    {
+        full = visible = default;
+        var go = _previewArea;
+        if (!NativeUi.Alive(go) || !go.activeInHierarchy || !Visible(go)) return false;
+        var cam = CanvasCamera(go);
+        full = ScreenRect(go.transform.Cast<RectTransform>(), cam);
+        visible = full;
+        var sr = go.GetComponentInParent<UnityEngine.UI.ScrollRect>();
+        var vp = sr != null ? (sr.viewport != null ? sr.viewport : sr.transform.TryCast<RectTransform>()) : null;
+        if (vp != null)
+        {
+            var v = ScreenRect(vp, cam);
+            visible = Rect.MinMaxRect(Mathf.Max(full.xMin, v.xMin), Mathf.Max(full.yMin, v.yMin), Mathf.Min(full.xMax, v.xMax), Mathf.Min(full.yMax, v.yMax));
+        }
+        return visible.width > 20 && visible.height > 20;
     }
 
     /// <summary>True if the object and its parents up to <paramref name="root"/> are active themselves (the tab may be hidden).</summary>
@@ -472,7 +540,12 @@ internal static class NativeMenus
     {
         public readonly bool Show, Panel;
         public readonly int HighlightSlot;
-        public PreviewRequest(bool show, bool panel, int slot) { Show = show; Panel = panel; HighlightSlot = slot; }
+        /// <summary>Screen area (pixels, top-left origin) the menu around the selected row occupies; zero size if unknown.</summary>
+        public readonly Rect Menu;
+        /// <summary>Settings tab: the reserved area in the list (full rect and its visible part), pixels, top-left origin.</summary>
+        public readonly Rect Area, AreaVisible;
+        public PreviewRequest(bool show, bool panel, int slot, Rect menu, Rect area = default, Rect areaVisible = default)
+        { Show = show; Panel = panel; HighlightSlot = slot; Menu = menu; Area = area; AreaVisible = areaVisible; }
     }
 
     public static PreviewRequest Preview()
@@ -487,11 +560,50 @@ internal static class NativeMenus
                 if (g != null && !g.Focused) continue;
                 if (!Visible(r.Go)) continue;
                 if (r.Where == Where.Panel && LayoutApplier.InGameplay) return default;   // the real highway shows it
-                return new PreviewRequest(true, r.Where == Where.Panel, r.Where == Where.Panel ? r.Slot : 0);
+                if (r.Where == Where.Settings && PreviewAreaRects(out var full, out var vis))
+                    return new PreviewRequest(true, false, 0, default, full, vis);
+                return new PreviewRequest(true, r.Where == Where.Panel, r.Where == Where.Panel ? r.Slot : 0, MenuRect(r.Go));
             }
+            // Settings tab: the in-list preview stays visible whenever its area is scrolled into view.
+            if (PreviewAreaRects(out var f2, out var v2)) return new PreviewRequest(true, false, 0, default, f2, v2);
         }
         catch (Exception e) { Fail("checking the selected row", e); }
         return default;
+    }
+
+    /// <summary>
+    /// The on-screen area of the menu that holds <paramref name="row"/>: the largest ancestor RectTransform that is still
+    /// narrower than 75% of the screen (full-screen backgrounds and canvases are skipped). Pixels, top-left origin.
+    /// </summary>
+    static Rect MenuRect(GameObject row)
+    {
+        try
+        {
+            var canvas = row.GetComponentInParent<Canvas>();
+            Camera cam = null;
+            if (canvas != null && canvas.rootCanvas != null && canvas.rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay) cam = canvas.rootCanvas.worldCamera;
+            float sw = Screen.width, sh = Screen.height;
+            Rect best = default;
+            var corners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
+            for (var t = row.transform; t != null; t = t.parent)
+            {
+                var rt = t.TryCast<RectTransform>();
+                if (rt == null) continue;
+                rt.GetWorldCorners(corners);
+                float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+                for (int i = 0; i < 4; i++)
+                {
+                    Vector2 p = RectTransformUtility.WorldToScreenPoint(cam, corners[i]);
+                    x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x); y0 = Mathf.Min(y0, p.y); y1 = Mathf.Max(y1, p.y);
+                }
+                var r = Rect.MinMaxRect(Mathf.Max(0, x0), Mathf.Max(0, sh - y1), Mathf.Min(sw, x1), Mathf.Min(sh, sh - y0));
+                if (r.width <= 0 || r.height <= 0) continue;
+                if (r.width >= sw * 0.75f) break;   // reached a full-screen container
+                if (r.width * r.height > best.width * best.height) best = r;
+            }
+            return best;
+        }
+        catch { return default; }
     }
 
     static bool Visible(GameObject go)
