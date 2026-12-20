@@ -205,7 +205,6 @@ internal static class NativeMenus
             () => { EnsurePreviewBand(); return PreviewModel.BandIndex(PreviewLocal, PreviewOnline); },
             i => { var b = PreviewModel.BandChoices[Math.Max(0, Math.Min(PreviewModel.BandChoices.Length - 1, i))]; PreviewLocal = b.local; PreviewOnline = b.online; _previewBandSet = true; });
 
-        AddPreviewArea(container, at, lastRow);
 
         NativeUi.RefreshNav(container.gameObject);
         Plugin.L.LogInfo($"Settings: added Highway Focus rows (template '{carousel.name}', list '{container.name}', layout now {s.Mode})");
@@ -560,12 +559,15 @@ internal static class NativeMenus
                 if (g != null && !g.Focused) continue;
                 if (!Visible(r.Go)) continue;
                 if (r.Where == Where.Panel && LayoutApplier.InGameplay) return default;   // the real highway shows it
-                if (r.Where == Where.Settings && PreviewAreaRects(out var full, out var vis))
-                    return new PreviewRequest(true, false, 0, default, full, vis);
-                return new PreviewRequest(true, r.Where == Where.Panel, r.Where == Where.Panel ? r.Slot : 0, MenuRect(r.Go));
+                if (r.Where == Where.Settings)
+                {
+                    // Over the left (label) side of the settings list, leaving the value column visible.
+                    Rect row = default;
+                    try { var rt = r.Go.transform.TryCast<RectTransform>(); if (rt != null) row = ScreenRect(rt, CanvasCamera(r.Go)); } catch { }
+                    return new PreviewRequest(true, false, 0, default, row);
+                }
+                return new PreviewRequest(true, true, r.Slot, MenuRect(r.Go));
             }
-            // Settings tab: the in-list preview stays visible whenever its area is scrolled into view.
-            if (PreviewAreaRects(out var f2, out var v2)) return new PreviewRequest(true, false, 0, default, f2, v2);
         }
         catch (Exception e) { Fail("checking the selected row", e); }
         return default;

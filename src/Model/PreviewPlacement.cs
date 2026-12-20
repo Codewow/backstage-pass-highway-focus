@@ -6,6 +6,22 @@ namespace BackstagePass.HighwayFocus.Model;
 public static class PreviewPlacement
 {
     public const float BaseW = 440, BaseH = 300, Margin = 24, MinScale = 0.55f;
+    /// <summary>Part of a settings row taken by its label; the value controls start after it.</summary>
+    public const float LabelFraction = 0.52f;
+
+    /// <summary>
+    /// Preview on the left of the screen, ending at <paramref name="right"/> (GUI units), vertically centred,
+    /// as large as fits (aspect kept, scale 0.6..2.4).
+    /// </summary>
+    public static void LeftOverlay(float vw, float vh, float right, out float x, out float y, out float w, out float h)
+    {
+        right = Math.Max(right, vw * 0.3f);
+        float availW = right - 2 * Margin, availH = vh * 0.72f;
+        float scale = Math.Max(0.6f, Math.Min(2.4f, Math.Min(availW / BaseW, availH / BaseH)));
+        w = BaseW * scale; h = BaseH * scale;
+        x = Margin;
+        y = (vh - h) * 0.5f;
+    }
 
     /// <summary>
     /// Screen <paramref name="vw"/>×<paramref name="vh"/>, menu rect (top-left origin). Picks the free strip (right, left,

@@ -60,14 +60,11 @@ internal static class Preview
             float k0 = vw / Mathf.Max(1, Screen.width);   // pixels -> scaled GUI units
             var menu = new Rect(_menu.x * k0, _menu.y * k0, _menu.width * k0, _menu.height * k0);
             bool clip = false; Rect clipRect = default;
-            if (_area.width > 0)
+            if (!_panel && anchor == "Auto")
             {
-                // Inside the settings list: fit the reserved area (aspect kept), left-aligned, clipped to the visible part.
-                var a = new Rect(_area.x * k0, _area.y * k0, _area.width * k0, _area.height * k0);
-                float sc = Mathf.Min((a.width - 8) / 440f, (a.height - 8) / 300f);
-                W = 440 * sc; H = 300 * sc; x = a.x + 4; y = a.y + 4;
-                clipRect = new Rect(_areaVisible.x * k0, _areaVisible.y * k0, _areaVisible.width * k0, _areaVisible.height * k0);
-                clip = true;
+                // Settings tab: big, on the left, over the setting names; stops before the value column of the rows.
+                float right = _area.width > 0 ? (_area.x + _area.width * PreviewPlacement.LabelFraction) * k0 : vw * 0.45f;
+                PreviewPlacement.LeftOverlay(vw, vh, right, out x, out y, out W, out H);
             }
             else if (anchor == "Auto" && menu.width > 0 && PreviewPlacement.Place(vw, vh, menu.x, menu.y, menu.width, menu.height, out x, out y, out W, out H)) { }
             else

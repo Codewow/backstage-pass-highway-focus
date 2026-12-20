@@ -421,5 +421,11 @@ foreach (var (sw, sh) in screens)
     Check(px > 900, "picks the wide free side (right)");
 }
 
+{
+    PreviewPlacement.LeftOverlay(1920, 1080, 1920 * 0.45f, out var lx, out var ly, out var lw, out var lh);
+    Check(lx >= 0 && lx + lw <= 1920 * 0.45f + 0.01f && ly >= 0 && ly + lh <= 1080, "left preview stays left of the value column");
+    Check(lw >= 440, "left preview is at least full size at 1080p");
+}
+
 Console.WriteLine($"{checks - failures}/{checks} checks passed");
 return failures == 0 ? 0 : 1;
