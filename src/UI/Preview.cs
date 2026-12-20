@@ -62,8 +62,8 @@ internal static class Preview
             bool clip = false; Rect clipRect = default;
             if (!_panel && anchor == "Auto")
             {
-                // Settings tab: big, on the left, over the setting names; stops before the value column of the rows.
-                float right = _area.width > 0 ? (_area.x + _area.width * PreviewPlacement.LabelFraction) * k0 : vw * 0.45f;
+                // Settings tab: on the left, over the category list; stops where the settings rows begin.
+                float right = _area.width > 0 ? _area.x * k0 : vw * 0.35f;
                 PreviewPlacement.LeftOverlay(vw, vh, right, out x, out y, out W, out H);
             }
             else if (anchor == "Auto" && menu.width > 0 && PreviewPlacement.Place(vw, vh, menu.x, menu.y, menu.width, menu.height, out x, out y, out W, out H)) { }

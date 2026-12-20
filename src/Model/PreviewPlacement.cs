@@ -11,13 +11,13 @@ public static class PreviewPlacement
 
     /// <summary>
     /// Preview on the left of the screen, ending at <paramref name="right"/> (GUI units), vertically centred,
-    /// as large as fits (aspect kept, scale 0.6..2.4).
+    /// as large as fits (aspect kept, scale 0.6..1.15).
     /// </summary>
     public static void LeftOverlay(float vw, float vh, float right, out float x, out float y, out float w, out float h)
     {
-        right = Math.Max(right, vw * 0.3f);
-        float availW = right - 2 * Margin, availH = vh * 0.72f;
-        float scale = Math.Max(0.6f, Math.Min(2.4f, Math.Min(availW / BaseW, availH / BaseH)));
+        right = Math.Max(right, vw * 0.22f);
+        float availW = right - 2 * Margin, availH = vh * 0.6f;
+        float scale = Math.Max(0.6f, Math.Min(1.15f, Math.Min(availW / BaseW, availH / BaseH)));
         w = BaseW * scale; h = BaseH * scale;
         x = Margin;
         y = (vh - h) * 0.5f;
