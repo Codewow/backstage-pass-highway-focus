@@ -448,8 +448,8 @@ internal static class NativeMenus
             f._zeroLocalizationKey = null;
             f._allowZeroBelowMin = false;
             NativeUi.Place(go, container, sibling);
-            f.MinValue = min;
-            f.MaxValue = max;
+            if (min > f.MaxValue) { f.MaxValue = max; f.MinValue = min; }   // the copy keeps its own range
+            else { f.MinValue = min; f.MaxValue = max; }
             f.StepSize = step;
             f.DecimalPlaces = 0;
             var row = new SliderRow { Go = go, Nav = f, F = f, Min = min, Max = max, Step = step, Where = Where.Panel, Slot = slot, Group = group, PlayerPtr = playerPtr, Panel = panel };

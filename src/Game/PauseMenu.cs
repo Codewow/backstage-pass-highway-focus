@@ -26,9 +26,10 @@ namespace BackstagePass.HighwayFocus.Game;
 ///    restored, so selection indices stay consistent when the pause panel is rebuilt after Back);
 ///  - the option is a copy of one of the pause panel's own options (else the manager's option prefab), events
 ///    emptied, set up with PanelOptionConfigurator.Initialize(text, showArrow, onSubmit);
-///  - submitting it calls PanelMenuManager.PushMenu(name, allowPoppingWithBack: true, hideNavBar: false, no entries),
+///  - submitting it calls PanelMenuManager.PushMenu(name, allowPoppingWithBack: true, hideNavBar: false, entries)
+///    with one entry, "Reset this player" (the game skips a panel with no entries),
 ///    the game's custom-panel path (as used for its own option lists); into the panel it creates we put slider rows
-///    copied from a player panel's slider (Advanced settings' calibration slider) and a "Reset this player" option.
+///    copied from a player panel's slider (Advanced settings' calibration slider), above the Reset entry.
 ///    Back pops it like any game panel and the pause panel is rebuilt by the game.
 /// Rows write only <see cref="Plugin.Settings"/> (saved shortly after). Any error: logged once, everything we added
 /// is removed, our panel is closed, and only this integration is off for the session.
@@ -39,7 +40,6 @@ internal static class PauseMenu
 
     const string EntryName = "BackstagePass.HighwayFocus.PauseEntry";
     const string RowPrefix = "BackstagePass.HighwayFocus.PauseRow.";
-    const string ResetName = "BackstagePass.HighwayFocus.PauseReset";
 
     sealed class Row
     {
@@ -246,31 +246,120 @@ internal static class PauseMenu
         var template = SliderTemplate() ?? throw new InvalidOperationException("no slider to copy");
 
         // The game's custom panel (no entries of its own): name, Back pops it, nav bar shown.
+        // The game skips a custom panel with no entries ("list ... was either empty or null"), so the panel's own
+        // entry is "Reset this player"; our slider rows are added above it once the panel exists.
         var entries = new Il2CppSystem.Collections.Generic.List<CustomPanelMenuEntry>();
+        var target = new PanelTarget();
+        AddEntry(entries, new CustomPanelMenuEntry
+        {
+            LocalizedName = PauseMenuModel.ResetLabel,
+            ShowArrow = false,
+            OnSubmit = Action(() => { if (target.Panel != null) ResetPlayer(target.Panel); }),
+        });
+        _target = target;
         var list = new Il2CppSystem.Collections.Generic.IReadOnlyList<CustomPanelMenuEntry>(entries.Pointer);
+        var before = manager._currentMenu;
+        IntPtr beforePtr = before == null ? IntPtr.Zero : before.Pointer;
         manager.PushMenu(headerKey ?? "", true, false, list);
-        var panel = manager._currentMenu;
-        if (panel == null || panel.TryCast<PausePanelMenu>() != null) throw new InvalidOperationException("the game did not open the panel");
+        // The swap runs through the panel's close animation; the new panel becomes current when it ends. Finish
+        // it now if the game lets us, else fill the panel when it shows up (Update).
+        if (NewPanel(manager, beforePtr) == null)
+            try { manager.CompleteCurrentAnimations(); } catch (Exception e) { LogOnce("Highway panel: could not finish the panel animation (" + e.Message + ")"); }
+        var panel = NewPanel(manager, beforePtr);
+        if (panel == null)
+        {
+            _pending = new PendingOpen { Manager = manager, BeforePtr = beforePtr, Player = player, Gm = gm, Template = template, Until = Time.unscaledTime + 3f };
+            LogOnce("Highway panel: waiting for the game to show the panel");
+            return;
+        }
+        Populate(manager, panel, player, gm, template, slot, group);
+    }
 
+    sealed class PendingOpen
+    {
+        public PanelMenuManager Manager;
+        public IntPtr BeforePtr;
+        public Player Player;
+        public GameplayManager Gm;
+        public GameObject Template;
+        public float Until;
+    }
+    static PendingOpen _pending;
+
+    /// <summary>
+    /// List&lt;CustomPanelMenuEntry&gt;.Add through il2cpp_runtime_invoke. CustomPanelMenuEntry is a value type with
+    /// reference fields; the interop's generic Add passes the boxed object instead of its value, which shifts every
+    /// field by the object header (the name lands in OnSubmit). runtime_invoke takes value-type arguments unboxed.
+    /// </summary>
+    static unsafe void AddEntry(Il2CppSystem.Collections.Generic.List<CustomPanelMenuEntry> list, CustomPanelMenuEntry entry)
+    {
+        var klass = IL2CPP.il2cpp_object_get_class(list.Pointer);
+        var add = IL2CPP.il2cpp_class_get_method_from_name(klass, "Add", 1);
+        if (add == IntPtr.Zero) throw new MissingMethodException("List<CustomPanelMenuEntry>.Add not found");
+        var args = stackalloc IntPtr[1];
+        args[0] = IL2CPP.il2cpp_object_unbox(entry.Pointer);
+        var exc = IntPtr.Zero;
+        IL2CPP.il2cpp_runtime_invoke(add, list.Pointer, (void**)args, ref exc);
+        Il2CppException.RaiseExceptionIfNecessary(exc);
+        if (list.Count != 1) throw new InvalidOperationException("panel entry not added");
+    }
+
+    /// <summary>Links the panel's Reset entry (made before the panel exists) to the panel once it is filled.</summary>
+    sealed class PanelTarget { public HighwayPanel Panel; }
+    static PanelTarget _target;
+
+    /// <summary>The manager's current panel if it is a new, non-pause panel (the one PushMenu made), else null.</summary>
+    static PanelMenu NewPanel(PanelMenuManager manager, IntPtr beforePtr)
+    {
+        if (!NativeUi.Alive(manager)) return null;
+        var cur = manager._currentMenu;
+        if (cur == null || cur.Pointer == beforePtr || cur.TryCast<PausePanelMenu>() != null) return null;
+        return cur;
+    }
+
+    static void UpdatePending()
+    {
+        var p = _pending;
+        if (p == null) return;
+        if (!NativeUi.Alive(p.Manager)) { _pending = null; return; }
+        var panel = NewPanel(p.Manager, p.BeforePtr);
+        if (panel != null)
+        {
+            _pending = null;
+            var (slot, group) = SlotOf(p.Player);
+            if (slot == 0) { LogOnce("Highway panel: player has no local highway (any more)"); return; }
+            Populate(p.Manager, panel, p.Player, p.Gm, p.Template, slot, group);
+            return;
+        }
+        if (Time.unscaledTime > p.Until)
+        {
+            _pending = null;
+            throw new InvalidOperationException("the game did not open the panel");
+        }
+    }
+
+    static void Populate(PanelMenuManager manager, PanelMenu panel, Player player, GameplayManager gm, GameObject template, int slot, string group)
+    {
         Panels.RemoveAll(p => p.Manager == null || p.Manager.Pointer == manager.Pointer || !p.IsCurrent());
         var op = new HighwayPanel { Manager = manager, PanelPtr = panel.Pointer, Slot = slot, Group = group, Gm = gm };
         Panels.Add(op);
         int first = Rows.Count;
+        if (_target != null) { _target.Panel = op; _target = null; }
+
+        // The game made the panel's one entry ("Reset this player"); our rows go in the same list, above it.
         var container = panel.transform;
+        Transform resetRow = null;
+        var entry = panel.GetComponentsInChildren<PanelOptionConfigurator>(true)
+            .FirstOrDefault(c => c != null && !c.gameObject.name.StartsWith("BackstagePass", StringComparison.Ordinal));
+        if (entry != null)
+        {
+            resetRow = NativeUi.SingleRow(entry.transform, panel.transform);
+            if (resetRow.parent != null) container = resetRow.parent;
+        }
+        else LogOnce("Highway panel: the game's Reset entry was not found; rows added to the panel itself");
         bool online = LayoutApplier.Roster.Any(r => !r.IsLocal);
         foreach (var kind in PauseMenuModel.Rows(online)) AddRow(op, container, template, kind);
-
-        // "Reset this player": the game's option prefab.
-        var opt = manager._optionPrefab;
-        if (opt != null)
-        {
-            var go = NativeUi.CloneRow(opt.gameObject, ResetName);
-            Added.Add(go);
-            var cfg = go.GetComponentInChildren<PanelOptionConfigurator>(true) ?? throw new InvalidOperationException("option prefab has no configurator");
-            cfg.Initialize(PauseMenuModel.ResetLabel, false, Action(() => ResetPlayer(op)), null);
-            NativeUi.Place(go, container, -1);
-        }
-        else LogOnce("Highway panel: no option prefab, no Reset option");
+        if (resetRow != null) resetRow.SetAsLastSibling();
 
         if (Rows.Count > first)
         {
@@ -295,8 +384,9 @@ internal static class PauseMenu
         f._allowZeroBelowMin = false;
         NativeUi.Place(go, container, -1);
         var (min, max, step) = PauseMenuModel.Range(kind);
-        f.MinValue = min;
-        f.MaxValue = max;
+        // The copied slider keeps its own range (e.g. 0.75..1.25) and rejects min > max: widen in a safe order.
+        if (min > f.MaxValue) { f.MaxValue = max; f.MinValue = min; }
+        else { f.MinValue = min; f.MaxValue = max; }
         f.StepSize = step;
         f.DecimalPlaces = 0;
         var row = new Row { Go = go, F = f, Kind = kind, P = op, Min = min, Max = max, Step = step };
@@ -359,6 +449,9 @@ internal static class PauseMenu
     public static void Update()
     {
         if (Failed) return;
+        if (_pending != null)
+            try { UpdatePending(); }
+            catch (Exception e) { Fail("the Highway panel", e); return; }
         if (Rows.Count == 0) { if (Added.Count > 0) Added.RemoveAll(g => !NativeUi.Alive(g)); return; }
         try
         {
